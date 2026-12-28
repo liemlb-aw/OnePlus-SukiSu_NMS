@@ -1150,7 +1150,7 @@ runs:
         # the build log in "Collect Build Stats" instead.
 
         if [ -f "$KERNEL_PLATFORM_FOLDER/KernelSU/kernel/Kbuild" ]; then
-          sed -i 's#^KSU_VERSION_FULL :=.*#KSU_VERSION_FULL := v$(VERSION_TAG)-⚡Nova⚡@SukiSU#' "$KERNEL_PLATFORM_FOLDER/KernelSU/kernel/Kbuild" || true
+          sed -i 's#^KSU_VERSION_FULL :=.*#KSU_VERSION_FULL := v$(VERSION_TAG)-⚡LiemLB⚡@SukiSuNova⚡#' "$KERNEL_PLATFORM_FOLDER/KernelSU/kernel/Kbuild" || true
         fi
 
         # Kbuild counts the Gitea's $(REPO_BRANCH) at compile time, so a push mid-run split
@@ -1746,6 +1746,7 @@ runs:
         # CONFIG_POSIX_MQUEUE=y
         CONFIG_IPC_NS=y
         CONFIG_PID_NS=y
+        CONFIG_USER_NS=y
         # CONFIG_DEVTMPFS=y
         CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y
         CONFIG_IP6_NF_NAT=y

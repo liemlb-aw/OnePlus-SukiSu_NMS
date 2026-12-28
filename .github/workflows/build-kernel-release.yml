@@ -35,12 +35,12 @@ on:
           - android14-6.1
           - android13-5.15
           - android12-5.10
-        default: All
+        default: android16-6.12
       op_target_model:
         description: 'Optional exact/prefix model, or a comma-separated list: OP12, OP13-CPH, OP-NORD-4, OP12-6.1.118. Case-sensitive. Empty = all.'
         required: false
         type: string
-        default: ''
+        default: 'OP15-6.12.23'
       same_firmware_kernels:
         description: 'Also build the newer kernels made for a selected config''s firmware: OP-SNAPDRAGON-6.12.69 adds its 6.12.81 and 6.12.92. Untick to build the target alone.'
         required: false
