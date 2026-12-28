@@ -11,8 +11,7 @@ jobs:
   prepare-release:
     runs-on: ubuntu-24.04
     steps:
-      # No checkout: the cache release is a draft, so there is no git tag to create.
-      - name: Ensure Single Draft Release
+      - name: Ensure Single Prerelease
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
@@ -22,22 +21,20 @@ jobs:
           TARGET_REPO="${{ github.repository }}"
           TAG_NAME="toolchain-cache"
 
-          # Kept as a DRAFT so the toolchain cache never shows up on the Releases
-          # page and never creates a git tag. Drafts (and their assets) are only
-          # reachable through the authenticated API, which is exactly how
-          # kernel-source-sync and the cache actions already fetch them.
+          # Published as a prerelease so forks can fall back to it; a prerelease is never "latest".
           if gh release view "$TAG_NAME" --repo "$TARGET_REPO" >/dev/null 2>&1; then
-            if [ "$(gh release view "$TAG_NAME" --repo "$TARGET_REPO" --json isDraft -q .isDraft)" = "true" ]; then
-              echo "Draft release '$TAG_NAME' already exists."
+            state="$(gh release view "$TAG_NAME" --repo "$TARGET_REPO" --json isDraft,isPrerelease -q '"\(.isDraft) \(.isPrerelease)"')"
+            if [ "$state" = "false true" ]; then
+              echo "Prerelease '$TAG_NAME' already exists."
             else
-              echo "Release '$TAG_NAME' is published - converting it to a draft..."
-              gh release edit "$TAG_NAME" --draft=true --repo "$TARGET_REPO"
-              echo "::notice::'$TAG_NAME' is now a draft and off the Releases page. Its old git tag still exists; drop it with: git push origin :refs/tags/$TAG_NAME"
+              echo "Release '$TAG_NAME' is ($state) - publishing it as a prerelease..."
+              gh release edit "$TAG_NAME" --draft=false --prerelease --latest=false --repo "$TARGET_REPO"
             fi
           else
-            echo "Release not found. Creating draft..."
+            echo "Release not found. Creating prerelease..."
             gh release create "$TAG_NAME" \
-              --draft \
+              --prerelease \
+              --latest=false \
               --title "Toolchains Mirror Cache" \
               --notes "Deduplicated Toolchains for Kernel Build" \
               --repo "$TARGET_REPO"
@@ -101,6 +98,8 @@ jobs:
 
     strategy:
       fail-fast: false
+      # CodeLinaro answers too many parallel archive pulls with 429.
+      max-parallel: 3
       matrix: ${{ fromJSON(needs.generate-mirror-matrix.outputs.matrix) }}
 
     env:
@@ -162,23 +161,52 @@ jobs:
             exit 0
           fi
 
+          # A fork starts with an empty mirror; its parent already holds the same
+          # sha-keyed files, so copy them instead of pulling from CodeLinaro.
+          if [ "$IMMUTABLE" = true ]; then
+            PARENT_REPO="$(gh api "repos/$TARGET_REPO" --jq '.parent.full_name // empty' 2>/dev/null || true)"
+            if [ -n "$PARENT_REPO" ]; then
+              PARENT_ASSETS="$(gh release view "$RELEASE_TAG" --repo "$PARENT_REPO" --json assets -q '.assets[].name' 2>/dev/null || true)"
+              mapfile -t PARENT_FILES < <(grep -xE "${FILENAME//./\\.}(\\.part[a-z]{2})?" <<<"$PARENT_ASSETS" || true)
+              if [ "${#PARENT_FILES[@]}" -gt 0 ]; then
+                for f in "${PARENT_FILES[@]}"; do
+                  echo "📥 Copying $f from $PARENT_REPO"
+                  gh release download "$RELEASE_TAG" --repo "$PARENT_REPO" --pattern "$f" --clobber
+                  gh release upload "$RELEASE_TAG" "$f" --clobber --repo "$TARGET_REPO"
+                  rm -f "$f"
+                done
+                echo "✅ Copied from $PARENT_REPO."
+                exit 0
+              fi
+            fi
+          fi
+
           echo "📥 Downloading ${{ matrix.type_label }} from source..."
           echo "URL: $DOWNLOAD_URL"
 
-          DL_OK=true
-          aria2c \
-            -x16 \
-            -s16 \
-            -k1M \
-            -j5 \
-            --file-allocation=none \
-            --console-log-level=warn \
-            --summary-interval=10 \
-            --retry-wait=5 \
-            --max-tries=10 \
-            --allow-overwrite=true \
-            -o "$FILENAME" \
-            "$DOWNLOAD_URL" || DL_OK=false
+          # aria2c gives up on a 429 at once, so back off and retry here.
+          DL_OK=false
+          for attempt in 1 2 3 4; do
+            if aria2c \
+              -x4 \
+              -s4 \
+              -k1M \
+              --file-allocation=none \
+              --console-log-level=warn \
+              --summary-interval=10 \
+              --retry-wait=10 \
+              --max-tries=5 \
+              --allow-overwrite=true \
+              -o "$FILENAME" \
+              "$DOWNLOAD_URL"; then
+              DL_OK=true
+              break
+            fi
+            if [ "$attempt" -lt 4 ]; then
+              echo "Retrying in $((attempt * 60))s..."
+              sleep $((attempt * 60))
+            fi
+          done
 
           if [ "$DL_OK" != true ] || [ ! -s "$FILENAME" ]; then
             if [ "$CACHED" = true ]; then

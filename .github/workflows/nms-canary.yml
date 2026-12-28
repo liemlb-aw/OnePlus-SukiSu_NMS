@@ -1,15 +1,15 @@
 name: NMS Upstream Canary
 
 # The builders clone every root implementation and every patch source at a
-# MOVING ref, and WildKernels/kernel_patches is pinned to nothing at all. Our
+# MOVING ref. Our
 # _ghost / _pathhide hunks live in the same functions theirs do (fs/open.c,
 # fs/stat.c, fs/proc/task_mmu.c, fs/proc/base.c, kernel/sys.c), and
 # apply_nomount_stack.sh runs at fuzz 0 - so an upstream edit does not corrupt
 # anything, it just stops applying and the build dies loudly. Safe, but only if
-# a build actually runs. This runs one the day upstream moves, instead of the
+# a build actually runs. This runs one the week upstream moves, instead of the
 # day a kernel is needed.
 #
-# Cheap by design: the daily job is a handful of API calls. A kernel build is
+# Cheap by design: the weekly job is a handful of API calls. A kernel build is
 # dispatched only when a tracked SHA changed since the last check. State lives
 # on the status-page branch, not in Actions cache, because cache eviction would
 # look like drift and fire a build for nothing.
@@ -28,7 +28,7 @@ on:
         description: 'Device/prefix to canary-build'
         required: false
         type: string
-        default: 'OP15-6.12.81'
+        default: 'OP-SNAPDRAGON-6.12.81'
 
 permissions:
   contents: write
@@ -51,7 +51,7 @@ jobs:
       # tp_marker.h include susfs anchors on -- so a red canary build carried no
       # information about drift for as long as that stood.
       KSU_OPTIONS: '[{"type":"SUKISU","hash":"main"}]'
-      CANARY_TARGET: ${{ github.event.inputs.canary_target || 'OP15-6.12.81' }}
+      CANARY_TARGET: ${{ github.event.inputs.canary_target || 'OP-SNAPDRAGON-6.12.81' }}
     steps:
       - name: Collect upstream HEADs
         run: |
@@ -63,9 +63,6 @@ jobs:
             [ -n "$sha" ] || sha=UNREACHABLE
             printf '%s %s %s (%s)\n' "$repo" "$ref" "$sha" "$note" >> heads.txt
           done <<'SOURCES'
-          KernelSU-Next/KernelSU-Next#dev#KSUN root impl
-          Baka-SU/BakaSU#main#BakaSU root impl
-          WildKernels/kernel_patches#main#hooks + susfs, UNPINNED
           Bouteillepleine/kernel_patches#main#our _ghost/_pathhide/_hook
           Bouteillepleine/NoMount-Suite#main#Prism engine src
           vc-teahouse/Baseband-guard#main#baseband guard
@@ -78,15 +75,11 @@ jobs:
           done <<'GITLAB'
           simonpunk/susfs4ksu#gki-android16-6.12#susfs kernel patch, UNPINNED
           GITLAB
-          # SukiSU develops on its own Forgejo and GitHub only mirrors it, days
-          # behind: SukiSU-Nova/SukiSU-Nova@main still read 1439545f on 2026-11-19
-          # while this host was 35 commits ahead. Watching the mirror meant drift
-          # was reported days after it happened, which is the window this workflow
-          # exists to close. The builder resolves its ref on this same host.
+          # SukiSU develops on its own Forgejo; GitHub mirrors it, but its branches lag.
           while IFS='#' read -r slug ref note; do
             [ -n "$slug" ] || continue
             sha=$(curl -fsS --max-time 60 \
-                    "https://git.zako.shirkneko.top:20004/api/v1/repos/$slug/commits?sha=$ref&limit=1" \
+                    "https://git.nya.shirkneko.top:20003/api/v1/repos/$slug/commits?sha=$ref&limit=1" \
                     2>/dev/null | jq -r '.[0].sha // empty' || true)
             [ -n "$sha" ] || sha=UNREACHABLE
             printf '%s %s %s (%s)\n' "$slug" "$ref" "$sha" "$note" >> heads.txt
@@ -138,7 +131,8 @@ jobs:
             done < <(grep UNREACHABLE heads.txt || true)
             [ "$unseen" = 0 ] || exit 1
             sort -o now.cmp now.cmp
-            sort heads.prev > prev.cmp
+            awk '{print $1" "$2" "}' heads.txt > tracked.txt
+            sort heads.prev | grep -F -f tracked.txt > prev.cmp || true
           else
             cp heads.txt now.cmp
             : > prev.cmp
@@ -181,6 +175,7 @@ jobs:
             -f op_model=android16-6.12 \
             -f op_target_model="$CANARY_TARGET" \
             -f ksu_options="$KSU_OPTIONS" \
+            -f susfs_ref=auto \
             -f optimize_level=O2
           # `gh workflow run` exits 0 on a dispatch GitHub then drops: the 05:21Z run on
           # 2026-11-15 was green on this step and created no build at all, and "Record the

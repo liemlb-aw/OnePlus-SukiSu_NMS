@@ -44,25 +44,8 @@ pick() {
     END { print (exact != "" ? exact : last) }' <<< "$hits"
 }
 
-# The certificate of the official release asset, taken straight from github.com.
-# This is what the kernel itself checks in manager/apk_sign.c, so an APK that
-# does not carry it could not act as the manager anyway.
-# Nova's stable release carries only ksud/ksuinit/lkm assets, no APK at all, so
-# the newest release cannot always answer for the certificate; manager-ci can.
-reference_signer() {
-  local url rel
-  url=""
-  for rel in latest tags/manager-ci; do
-    url="$(gh api "repos/$UPSTREAM/releases/$rel" \
-      --jq '[.assets[].browser_download_url | select(endswith("-release.apk"))
-             | select(contains("spoofed") | not)] | .[0] // empty' 2>/dev/null || true)"
-    [ -n "$url" ] && break
-  done
-  [ -n "$url" ] || return 1
-  curl -fsSL --retry 3 --retry-delay 5 --retry-connrefused \
-    -o "$dl/reference.apk" "$url" || return 1
-  python3 -I "$SIGNER" "$dl/reference.apk" | cut -d' ' -f1
-}
+# The certificate the kernel checks in manager/apk_sign.c (kernel/Kbuild).
+SIGNER_SHA=947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef
 
 # A branch build has no release of its own, and the pair that upstream's own CI
 # built from that branch lives only as Actions artifacts. A repository's
@@ -71,13 +54,7 @@ reference_signer() {
 # same one the KernelSU Next builder uses. Nothing is trusted on that basis:
 # both APKs must match the driver and carry the official signing certificate.
 from_nightly_link() {
-  local signer a apk base b
-  signer="$(reference_signer || true)"
-  if [ -z "$signer" ]; then
-    echo "  cannot read the official signing certificate"
-    return 1
-  fi
-  echo "  reference signer: $signer"
+  local a apk base b
   rm -rf "$dl/nl"; mkdir -p "$dl/nl"
   for a in Manager Manager-spoofed; do
     curl -fsSL --retry 3 --retry-delay 5 --retry-connrefused -o "$dl/$a.zip" \
@@ -92,7 +69,7 @@ from_nightly_link() {
       echo "  x $base is build ${b:-?}, driver is $DRIVER_VER"
       return 1
     fi
-    if ! python3 -I "$SIGNER" "$apk" "$signer" >/dev/null; then
+    if ! python3 -I "$SIGNER" "$apk" "$SIGNER_SHA" >/dev/null; then
       echo "  x $base is not signed by the official manager certificate"
       return 1
     fi
@@ -109,7 +86,7 @@ from_nightly_link() {
 
 # Upstream's own Gitea. kernel/Kbuild already reads LOCAL_COUNT from this host, so
 # it is where the driver version itself comes from; GitHub is a mirror of it.
-GITEA_HOST="${GITEA_HOST:-https://git.zako.shirkneko.top:20004}"
+GITEA_HOST="${GITEA_HOST:-https://git.nya.shirkneko.top:20003}"
 GITEA_SLUG="${GITEA_SLUG:-shirkneko/SukiSU}"
 GITEA_REPO="$GITEA_HOST/$GITEA_SLUG"
 GITEA_API="$GITEA_HOST/api/v1/repos/$GITEA_SLUG"
@@ -123,13 +100,8 @@ CODEBERG_SLUG="${CODEBERG_SLUG:-zako_nya/SukiSU}"
 CODEBERG_REPO="$CODEBERG_HOST/$CODEBERG_SLUG"
 CODEBERG_API="$CODEBERG_HOST/api/v1/repos/$CODEBERG_SLUG"
 
-REF_SIGNER=""
-signer_once() {
-  [ -n "$REF_SIGNER" ] && { printf '%s' "$REF_SIGNER"; return 0; }
-  REF_SIGNER="$(reference_signer || true)"
-  [ -n "$REF_SIGNER" ] || return 1
-  printf '%s' "$REF_SIGNER"
-}
+# mirror-manager.yml copies the current Codeberg build here weekly.
+ARCHIVE_TAG=manager-archive
 
 # Highest build in $1 that is at or below the driver. Never above it: a manager
 # ahead of its driver is the same uapi mismatch from the other side.
@@ -155,6 +127,8 @@ host_names() {
     github) gh release view "$2" -R "$UPSTREAM" --json assets -q '.assets[].name' 2>/dev/null || true ;;
     codeberg) curl -fsSL -m 60 --retry 2 --retry-delay 3 "$CODEBERG_API/releases/tags/$2" 2>/dev/null \
               | jq -r '.assets[]?.name' 2>/dev/null || true ;;
+    archive) [ -z "${GITHUB_REPOSITORY:-}" ] || gh release view "$2" -R "$GITHUB_REPOSITORY" \
+              --json assets -q '.assets[].name' 2>/dev/null || true ;;
   esac
 }
 
@@ -169,6 +143,7 @@ host_fetch() {
     codeberg) curl -fsSL --http1.1 -m 300 --speed-limit 4096 --speed-time 60 \
               --retry 4 --retry-delay 10 --retry-all-errors \
               -o "$dl/$3" "$CODEBERG_REPO/releases/download/$2/$3" ;;
+    archive) gh release download "$2" -R "$GITHUB_REPOSITORY" --pattern "$3" --dir "$dl" ;;
   esac
 }
 
@@ -176,13 +151,7 @@ host_fetch() {
 # in manager/apk_sign.c. That gate, not the host it came from, is what makes a
 # non-GitHub source safe to take: an APK without it could not act as the manager.
 verify_signed() {
-  local signer
-  signer="$(signer_once || true)"
-  if [ -z "$signer" ]; then
-    echo "  cannot read the official signing certificate"
-    return 1
-  fi
-  if ! python3 -I "$SIGNER" "$1" "$signer" >/dev/null; then
+  if ! python3 -I "$SIGNER" "$1" "$SIGNER_SHA" >/dev/null; then
     echo "  x $(basename "$1") is not signed by the official manager certificate"
     return 1
   fi
@@ -196,7 +165,7 @@ verify_signed() {
 # the stable release held 35000 and upstream's Gitea held the exact 35034, so
 # ranking by source shipped the worst of the three. The Gitea release has since
 # gone empty too, and on 2026-11-30 the CI moved from cnb.cool to Codeberg, which
-# is ranked alongside them.
+# is ranked alongside them, as is our own archive of past Codeberg builds.
 from_release() {
   local tags family t names n s tag fallback_tag fallback_normal b host cand fetched=0
 
@@ -228,6 +197,8 @@ from_release() {
                  b="$(best_at_or_below "$(host_names "$host" manager-ci)")"
                  [ -z "$b" ] || printf '%s\t%s\tmanager-ci\n' "$b" "$host"
                done
+               b="$(best_at_or_below "$(host_names archive "$ARCHIVE_TAG")")"
+               [ -z "$b" ] || printf '%s\tarchive\t%s\n' "$b" "$ARCHIVE_TAG"
                t="$(head -n1 <<< "$tags")"
                b="$(best_at_or_below "$(host_names github "$t")")"
                [ -z "$b" ] || printf '%s\tgithub\t%s\n' "$b" "$t"
@@ -279,6 +250,7 @@ from_release() {
   case "$host" in
     gitea) source_md="the upstream prerelease [$tag]($GITEA_REPO/releases/tag/$tag) on upstream's own Gitea -- GitHub's mirror of it is stale" ;;
     codeberg) source_md="upstream's CI build on [Codeberg]($CODEBERG_REPO/releases/tag/$tag), where upstream publishes the newest \`$tag\` build" ;;
+    archive) source_md="upstream's CI build from [Codeberg]($CODEBERG_REPO/releases/tag/manager-ci), kept by this repo's mirror since Codeberg holds only the newest build" ;;
     *)     source_md="the upstream release [$tag](https://github.com/$UPSTREAM/releases/tag/$tag)" ;;
   esac
 }
@@ -312,7 +284,7 @@ spoofed_name=""
 if [ -n "$spoofed_path" ]; then
   spoofed_name="SukiSU_$(build_of "$(basename "$spoofed_path")")_spoofed.apk"
   cp "$spoofed_path" "$OUT_DIR/$spoofed_name"
-elif [ "$src_host" = codeberg ]; then
+elif [ "$src_host" = codeberg ] || [ "$src_host" = archive ]; then
   reasons+=("upstream publishes no spoofed package for its CI builds")
 else
   reasons+=("the spoofed package is not published for this ref, so take it from the \`Manager-spoofed\` artifact of the matching [Build Manager run](https://github.com/$UPSTREAM/actions/workflows/build-manager.yml)")

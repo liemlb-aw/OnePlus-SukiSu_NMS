@@ -367,6 +367,27 @@ path.write_text(text[:m.start()] + body + text[end:])
 print("ksu_handle_execveat_ksud() converted to the hooked signature")
 KSUDPY
 
+  # The 2026-12-08 SUSFS sync also rewrites upstream's volume-up block, which SukiSU lacks,
+  # so the input-handler hunk rejects and leaves a call to the ksu_stop_input_hook_runtime()
+  # it deletes. Do what the hunk does: return early once the count is enough;
+  # ksu_is_safe_mode() disables the hook later. No-op once the hunk applies.
+  python3 - "$target" <<'INPUTPY'
+import re, sys
+from pathlib import Path
+p = Path(sys.argv[1]); s = p.read_text()
+pat = re.compile(r'^([ \t]*)(\w+_pressed_count)[ \t]*\+=[ \t]*1;\n'
+                 r'[ \t]*if[ \t]*\((is_\w+_enough)\(\2\)\)[ \t]*\{\n'
+                 r'[ \t]*ksu_stop_input_hook_runtime\(\);\n[ \t]*\}\n', re.M)
+s, n = pat.subn(lambda m: f"{m[1]}if ({m[3]}({m[2]}))\n{m[1]}    return 0;\n{m[1]}{m[2]} += 1;\n", s)
+if n:
+    p.write_text(s)
+    print(f"input handler: {n} ksu_stop_input_hook_runtime() call(s) turned into an early return")
+INPUTPY
+  if grep -nE 'ksu_stop_input_hook_runtime[[:space:]]*\(\);' "$target"; then
+    echo "::error::ksu_stop_input_hook_runtime() is still called in $target"
+    exit 1
+  fi
+
   if ! grep -q 'ksu_no_custom_rc' "$target"; then
 echo "ℹ️ ksu_no_custom_rc not referenced in $target"
 return 0
@@ -628,6 +649,14 @@ text = re.sub(
     flags=re.S,
 )
 
+# 86be1f15 form: ksu_mark_task() lives in tp_marker.o, which the susfs build drops.
+text = re.sub(
+    r'\n[ \t]*rcu_read_lock\(\);[ \t]*\n[ \t]*for_each_thread[ \t]*\([ \t]*p[ \t]*,[ \t]*t[ \t]*\)[ \t]*\{\n[ \t]*ksu_mark_task[ \t]*\([ \t]*t[ \t]*,[ \t]*true[ \t]*\);[ \t]*\n[ \t]*\}\n[ \t]*rcu_read_unlock\(\);[ \t]*\n',
+    "\n",
+    text,
+    flags=re.S,
+)
+
 path.write_text(text)
 
 PY
@@ -653,8 +682,8 @@ echo "::error::Unguarded disable_seccomp() still remains in $target"
 exit 1
   fi
 
-  if grep -nE 'ksu_set_task_tracepoint_flag[[:space:]]*\(' "$target"; then
-echo "::error::ksu_set_task_tracepoint_flag() still remains in $target"
+  if grep -nE '(ksu_set_task_tracepoint_flag|ksu_mark_task)[[:space:]]*\(' "$target"; then
+echo "::error::task tracepoint marking still remains in $target"
 exit 1
   fi
 
@@ -1532,6 +1561,38 @@ sed -i 's|^extern bool allow_shell;|&\n#ifdef MODULE\nextern bool ksu_bundled;\n
     sed -i 's|^#include "manager/manager_identity.h"$|#include "feature/mount_hide.h"\n&|' "$k/hook/setuid_hook.c"
     echo "  hoisted feature/mount_hide.h above the susfs setuid_hook anchor"
   fi
+
+  # SukiSU 86be1f15 (tiann/KernelSU#4099) swapped the tracepoint-flag calls in
+  # ksu_handle_setresuid() for ksu_mark_task()/ksu_unmark_current(). An enable patch
+  # from before susfs synced with #4099 deletes the old lines, so put back the text
+  # it anchors on. From the 2026-12-17 sync on the patch anchors on the new lines
+  # itself, so leave the tree alone then.
+  if [ -f "$k/hook/setuid_hook.c" ] && grep -q 'ksu_unmark_current();' "$k/hook/setuid_hook.c" \
+     && grep -q '^-        ksu_set_task_tracepoint_flag(current);' "$SUSFS_FOLDER/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"; then
+    python3 - "$k/hook/setuid_hook.c" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+t = p.read_text()
+for new, old in (
+    ("        ksu_seccomp_allow_cache(current->seccomp.filter, __NR_reboot);\n"
+     "        spin_unlock_irq(&current->sighand->siglock);\n\n"
+     "        ksu_mark_task(current, true);\n        ksu_install_fd();\n",
+     "        ksu_seccomp_allow_cache(current->seccomp.filter, __NR_reboot);\n"
+     "        ksu_set_task_tracepoint_flag(current);\n"
+     "        spin_unlock_irq(&current->sighand->siglock);\n\n"
+     "        ksu_install_fd();\n"),
+    ("        }\n        ksu_mark_task(current, true);\n    } else {\n"
+     "        ksu_unmark_current();\n    }\n",
+     "        }\n        ksu_set_task_tracepoint_flag(current);\n    } else {\n"
+     "        ksu_clear_task_tracepoint_flag_if_needed(current);\n    }\n"),
+):
+    if t.count(new) != 1:
+        sys.exit("setuid_hook.c: ksu_mark_task form changed, cannot restore the susfs anchor")
+    t = t.replace(new, old)
+p.write_text(t)
+PY
+    echo "  restored the tracepoint-flag lines the susfs setuid_hook hunk anchors on"
+  fi
 }
 
 # =============================================================================
@@ -1933,15 +1994,6 @@ sed -i '/#include <linux\/cpufreq_times.h>/a #include <linux\/dma-buf.h>' ./fs/p
   fi
 fi
 
-SELINUXFS_REL="security/selinux/selinuxfs.c"
-SELINUXFS_PATH="$COMMON_KERNEL_FOLDER/$SELINUXFS_REL"
-SELINUXFS_BACKUP=""
-
-if [ -f "$SELINUXFS_PATH" ]; then
-  SELINUXFS_BACKUP="${RUNNER_TEMP:-/tmp}/selinuxfs.c.before_susfs.$$"
-  cp -a "$SELINUXFS_PATH" "$SELINUXFS_BACKUP"
-fi
-
 SUSFS_BRANCH_LOCAL="${SUSFS_KERNEL_BRANCH_LOCAL:-${SUSFS_KERNEL_BRANCH:-gki-${ANDROID_VER_LOCAL}-${KERNEL_VER_LOCAL}}}"
 SUSFS_PATCH="$SUSFS_FOLDER/kernel_patches/50_add_susfs_in_${SUSFS_BRANCH_LOCAL}.patch"
 
@@ -2155,22 +2207,6 @@ sed -i -e 's/goto show_pad;/return 0;/' ./fs/proc/task_mmu.c || true
   fi
 fi
 
-if [ "$ANDROID_VER_LOCAL" = "android16" ] && [ "$KERNEL_VER_LOCAL" = "6.12" ]; then
-  SELINUXFS="$COMMON_KERNEL_FOLDER/security/selinux/selinuxfs.c"
-
-  if [ -f "$SELINUXFS" ] && [ -n "${SELINUXFS_BACKUP:-}" ] && [ -f "$SELINUXFS_BACKUP" ]; then
-cp -a "$SELINUXFS_BACKUP" "$SELINUXFS"
-  elif [ -f "$SELINUXFS" ]; then
-sed -i \
-  -e '/ksu_selinux_hide_enabled/d' \
-  -e '/fake_status/d' \
-  -e '/initialize_fake_status/d' \
-  -e '/fake_status_initialize_key/d' \
-  -e 's/my_sel_open_handle_status/sel_open_handle_status/g' \
-  "$SELINUXFS" || true
-  fi
-fi
-
 fix_sukisu_dispatch_c           "drivers/kernelsu/supercall/dispatch.c"
 fix_sukisu_sucompat_api         "drivers/kernelsu"
 fix_sukisu_syscall_event_bridge "drivers/kernelsu/hook/syscall_event_bridge.c"
@@ -2250,8 +2286,8 @@ echo "::error::Unguarded disable_seccomp() still exists in drivers/kernelsu/poli
 exit 1
   fi
 
-  if grep -nE 'ksu_set_task_tracepoint_flag[[:space:]]*\(' drivers/kernelsu/policy/app_profile.c; then
-echo "::error::ksu_set_task_tracepoint_flag() still exists in drivers/kernelsu/policy/app_profile.c"
+  if grep -nE '(ksu_set_task_tracepoint_flag|ksu_mark_task)[[:space:]]*\(' drivers/kernelsu/policy/app_profile.c; then
+echo "::error::task tracepoint marking still exists in drivers/kernelsu/policy/app_profile.c"
 exit 1
   fi
 fi
