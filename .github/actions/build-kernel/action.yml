@@ -1746,6 +1746,7 @@ runs:
         # CONFIG_POSIX_MQUEUE=y
         CONFIG_IPC_NS=y
         CONFIG_PID_NS=y
+        CONFIG_USER_NS=y
         # CONFIG_DEVTMPFS=y
         CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y
         CONFIG_IP6_NF_NAT=y
