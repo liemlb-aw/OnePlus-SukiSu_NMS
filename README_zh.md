@@ -1,20 +1,29 @@
-# OnePlus · SukiSU Nova · NoMount · SUSFS
+# OnePlus · SukiSU Nova · NMS · SUSFS
 
 **[English](README.md)** | 简体中文
 
+[![网站](https://img.shields.io/badge/%E7%BD%91%E7%AB%99-bouteillepleine.github.io-0A7EA4?style=for-the-badge&logo=googlechrome&logoColor=white)](https://bouteillepleine.github.io/)
+
 > 本页仅为简要说明。支持机型、内核功能、FAQ 与自行构建等完整内容，以 [英文 README](README.md) 为准。
 
-为数十款一加机型自动构建的 AnyKernel3 内核，内置 SukiSU Nova root、SUSFS，以及 **NoMount**（无挂载的 VFS 重定向隐藏）。
+为数十款一加机型自动构建的 AnyKernel3 内核：SukiSU Nova root、SUSFS、BORE 与 ADIOS 调度器、BBRv3 以及高危 CVE 修复。内核同时内置 NoMount（NMS），未安装其模块时不会启用。
 
 > [!WARNING]
 > 自定义内核可能导致硬件密钥认证失效：Google Wallet 感应支付、Play Integrity **STRONG** 及部分银行应用可能无法使用。解锁 Bootloader 会**清除全部数据**。刷入前请备份原厂 `boot.img`，风险自负。
 
-## 内核 + 附加模块
+| ⬇️ 下载 | 📲 安装 |
+|---|---|
+| [下载最新 Release](https://github.com/Bouteillepleine/OnePlus-SukiSu_NMS/releases/latest)<br>你机型的内核 ZIP 与管理器 APK | 1. 用 [Kernel Flasher](https://github.com/fatalcoder524/KernelFlasher/releases) 刷入内核 ZIP<br>2. 安装管理器 APK<br>3. 重启<br>详见：[安装](#安装) |
 
-每个 Release 包含两部分：
+## Release 内容
 
-- **内核**：`AK3_<机型>_….zip`，已编译 `CONFIG_NOMOUNT=y`。可单独刷入使用，但 NoMount 将处于休眠状态，不提供任何隐藏。
-- **NoMount Suite**：`00_NoMount-Module-vX.Y.Z.zip`（位于 Assets 列表顶部），负责启用 NoMount，并提供规则、WebUI 与伪装功能。
+| | 文件 | 说明 |
+|---|---|---|
+| 内核 | `AK3_<机型>_….zip` | 每个构建一个，用 Kernel Flasher 刷入 |
+| 管理器 | `SukiSU_<build>_normal.apk` | 请使用此版本：其他构建的管理器无法与本内核通信 |
+| NoMount Suite（可选） | `00_NoMount-Module-vX.Y.Z.zip` | 位于 Assets 列表顶部，见下文「NoMount Suite（可选）」一节 |
+
+**[下载最新 Release](https://github.com/Bouteillepleine/OnePlus-SukiSu_NMS/releases/latest)**
 
 ## 功能
 
@@ -23,7 +32,7 @@
 | 功能 | 5.10 | 5.15 | 6.1 | 6.6 | 6.12 |
 |---|:-:|:-:|:-:|:-:|:-:|
 | SukiSU Nova root | ✅ | ✅ | ✅ | ✅ | ✅ |
-| NoMount | ✅ | ✅ | ✅ | ✅ | ✅ |
+| NoMount Suite | ⚙️ | ⚙️ | ⚙️ | ⚙️ | ⚙️ |
 | SUSFS v2.4.0 | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 高危 CVE 修复 | 9 | 13 | 18 | 19 | 17 |
 | BORE CPU 调度器 | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -31,46 +40,70 @@
 | BBRv3 与 ECN (TCP) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | WireGuard | ✅ | ✅ | ✅ | ✅ | ✅ |
 | IP sets、IPv6 NAT、TTL target | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Unicode 修复 | ✅ | ✅ | ✅ | ✅ | ✅ |
 | KMI 检查（对比原厂） | ✅ | ✅ | ✅ | ✅ | ✅ |
 | BBG LSM | ✅ | ✅ | ✅ | ✅ | ⚙️ |
 | HMBIRD 调度器 | – | – | – | ✅ | ☑️ |
-| AutoFDO | – | – | – | ✅ | ✅ |
-| MLGO 寄存器分配 | – | – | – | ✅ | ✅ |
+| AutoFDO | – | – | – | – | ✅ |
+| MLGO 寄存器分配 | – | – | ☑️ | ✅ | ✅ |
 | Oryon CPU 调优（`-mcpu=oryon-1`） | – | – | – | ☑️ | ☑️ |
-| NTSync | ⚙️ | ⚙️ | ⚙️ | ⚙️ | ⚙️ |
-| Droidspaces | ⚙️ | ⚙️ | ⚙️ | ⚙️ | ⚙️ |
+| NTSync | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Droidspaces | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 额外优化补丁 | ⚙️ | ⚙️ | ⚙️ | ⚙️ | ⚙️ |
 | -O3 编译 | ⚙️ | ⚙️ | ⚙️ | ⚙️ | ⚙️ |
 | Re-Kernel 模块 | ⚙️ | ⚙️ | ⚙️ | ⚙️ | ⚙️ |
 
 KMI 检查：每次构建都会将导出符号的 CRC 与原厂内核的 GKI ABI 对比，任何会导致 vendor 模块无法加载的变化都会显示在构建摘要中。
 
+自行构建时，多数 ✅ 项可以关闭：工作流输入 `enable_bore`、`enable_adios`、`enable_mlgo`、`enable_afdo` 与 `susfs_ref`，以及设备配置中的 `bbr3`、`ttl` 与 `ip_set`。
+
 各项说明与可选功能见 [英文 README](README.md#features)。
 
-> [!CAUTION]
-> 请用完整的 `uname -r` 匹配 ZIP，而不只是内核版本号。OnePlus 15 上若刷入 16.0.10.601 另一侧的 ZIP，会卡在开机画面。详见 [compatibility.md](compatibility.md)。每个 Release 的 `00_DOWNLOADS.md` 列出了全部 ZIP 及其 SHA256。
+每个 Release 的 `00_DOWNLOADS.md` 列出了全部 ZIP 及其 SHA256。
 
-内核 ZIP 的命名为 `AK3_<机型>_<GKI 分支>-<内核版本>_<root>_<root 构建号>_NMS_<NoMount 版本>.zip`，例如 `AK3_OP15_android16-6.12.69_SUKISU_35106_NMS_1.36.8.zip`。
+内核 ZIP 的命名为 `AK3_<机型>_<GKI 分支>-<内核版本>_<root>_<root 构建号>_NMS_<NoMount 版本>.zip`，例如 `AK3_OP-SNAPDRAGON_android16-6.12.69_SUKISU_35106_NMS_1.36.8.zip`。
 
 构建同时覆盖 OxygenOS 与 ColorOS 16、17。
+
+在 6.12.69 固件上也可以刷入我们的 `android16-6.12.81` 或 `android16-6.12.92` 内核：`uname -r` 仍显示 `6.12.69-android16-6-g5fd39602326e-ab16372235-4k`，Play Integrity 保持通过。适用于 OnePlus 15、15T、15R、Ace 6T、Pad 3 Pro、Pad 4（`AK3_OP-SNAPDRAGON_…`）；Ace 6 Ultra 仅提供 `android16-6.12.69`。
 
 ## 安装
 
 前提：已解锁 Bootloader、已备份原厂 `boot.img`、已安装 [Kernel Flasher](https://github.com/fatalcoder524/KernelFlasher/releases)。
 
-1. 从 [最新 Release](https://github.com/Bouteillepleine/OnePlus-SukiSu_NMS/releases/latest) 下载与你的**机型与内核版本（`uname -r`）完全对应**的内核 ZIP，以及 `00_NoMount-Module-…zip`。
+1. 从 [最新 Release](https://github.com/Bouteillepleine/OnePlus-SukiSu_NMS/releases/latest) 下载与你的**机型与内核版本（`uname -r`）完全对应**的内核 ZIP，以及 `SukiSU_<build>_normal.apk`。
 2. 用 **Kernel Flasher**（或 SukiSU 管理器）刷入内核 ZIP。
 3. 安装 Release 中附带的 SukiSU 管理器 APK（普通版；若 Release 附带 spoofed 版，也可改用它）。请使用附带的版本：管理器与内核驱动必须来自同一构建，否则无法通信。
-4. SukiSU 管理器 → **模块 → 从本地安装** → 选择 `00_NoMount-Module-…zip`。如已安装其他元模块（metamodule），请先删除并重启：同一时间只能启用一个。
-5. 重启后打开 SukiSU 管理器 → NoMount Suite → 打开，WebUI 应显示 **Active**。
+4. 重启。
 
-第 4、5 步可跳过：内核照常运行，但 NoMount 不提供任何隐藏。
+SukiSU Nova 只通过元模块（metamodule）挂载模块。未安装元模块时 root 照常可用，但模块放在 `system/` 下的文件不会被挂载。请安装一个元模块：NoMount Suite 或其他任意一个。
+
+### Play Integrity 与内核名称
+
+每个内核都带有某一个固件的原厂名称与构建日期，通常是最新固件的。如果你的手机运行其他版本，Play Integrity 的 DEVICE 和 STRONG 可能无法通过。请设置你自己固件的值：
+
+1. 在 luigimak 的[在线表格](https://luigimak.github.io/oem-kernel-build-version/)中找到你的固件版本，复制 **Kernel** 与 **Kernel build** 两个值。如果刷入前保存过原厂的 `uname -a`，请优先使用它。
+2. 安装 [SUSFS 模块](https://github.com/sidex15/susfs4ksu-module/releases)并重启。安装时请保持联网，以获取最新的 SUSFS 工具。
+3. 打开模块页面，在 **Kernel Uname** 中把两个值分别填入 **Spoof Kernel Version** 和 **Spoof Kernel Build**，勾选这两项和 **Spoof on boot**，然后点击 **Make it SuS**。
+4. 用 `uname -rv` 检查，再重新测试 Play Integrity。
+
+每次系统更新后都要更新这两个值。
+
+## NoMount Suite（可选）
+
+NoMount Suite 是一个元模块。其他元模块会把模块文件挂载到系统分区上，应用可以发现这些挂载；NoMount 不做任何挂载，由内核按文件、按应用直接提供模块文件。规则、按应用隐藏与健康检查都在管理器内的 WebUI 中。
+
+1. 从 [最新 Release](https://github.com/Bouteillepleine/OnePlus-SukiSu_NMS/releases/latest) 下载 `00_NoMount-Module-vX.Y.Z.zip`。
+2. SukiSU 管理器 → **模块 → 从本地安装** → 选择该 ZIP。如已安装其他元模块，请先删除并重启：同一时间只能启用一个。
+3. 重启后打开 SukiSU 管理器 → NoMount Suite，WebUI 应显示 **Active**。
 
 连续三次启动未完成时，NoMount 会自动停用，第四次启动将不再加载它。
 
+未安装 NoMount Suite 时，内核中的 NoMount 代码保持闲置。
+
 ## 更新与卸载
 
-- **更新**：内核 ZIP 与 NoMount Suite 请一起重新刷入，保持版本配套。
-- **系统 OTA** 会还原原厂内核，OTA 完成后重新刷入即可。
-- **卸载**：在 SukiSU 管理器 中删除 NoMount Suite 并重启，再刷回原厂 boot 镜像（或进行一次 OTA）。
+| | |
+|---|---|
+| **更新** | 刷入新的内核 ZIP；如使用 NoMount Suite，请一并更新，保持版本配套。 |
+| **系统 OTA 后** | OTA 会还原原厂内核，重新刷入即可。 |
+| **卸载** | 如使用 NoMount Suite，先在管理器中删除并重启；再刷回原厂 boot 镜像（或进行一次 OTA）。旧版构建保存的、文件名含 emoji 的文件，需先重命名才能在原厂内核上打开。 |

@@ -28,10 +28,16 @@ inputs:
     type: boolean
     default: false
 
+outputs:
+  matched-key:
+    description: 'Key of the asset that was restored, empty if none'
+    value: ${{ steps.restore.outputs.matched-key }}
+
 runs:
   using: 'composite'
   steps:
     - name: Detect and Download Cache
+      id: restore
       shell: bash
       env:
         TARGET_REPO: "${{ github.repository }}"
@@ -192,7 +198,7 @@ runs:
           if [ "$IS_SPLIT" = "true" ]; then
             for part in {a..z}{a..z}; do
               PART_NAME="$BASE_FILENAME$EXT.part${part}"
-              if echo "$ALL_ASSETS" | grep -q "^${PART_NAME}$"; then
+              if [ -n "${ASSET_ID[$PART_NAME]:-}" ]; then
                 if ! download_asset "$PART_NAME" "${ASSET_ID[$PART_NAME]}"; then
                   echo "::error::Failed to download $PART_NAME after multiple retries."
                   exit 1
@@ -308,6 +314,7 @@ runs:
           else
             echo "✅ Restore complete. ~${EXTRACTED_COUNT} file(s) in $CACHE_PATH"
           fi
+          echo "matched-key=${BASE_FILENAME#cache-}" >> "$GITHUB_OUTPUT"
 
           echo "::endgroup::"
           break

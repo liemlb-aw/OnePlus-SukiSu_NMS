@@ -1,3 +1,10 @@
-- **6.6** (OnePlus 13 / 13S / 13T, Ace 5 Pro / Ultra, Ace 6, Nord 6, Turbo 6, Pad 2 / 2 Pro / 3): BORE, MLGO and ADIOS are back on. AutoFDO stays off there because it bootloops the OnePlus 13 ([BakaSu #55](https://github.com/Bouteillepleine/OnePlus-BakaSu_NMS/issues/55)).
-- **5.15 / 5.10:** ADIOS is back, fixed. On these kernels the block layer also passed flush requests to ADIOS, which crashed on the first `fsync` at boot (the OnePlus 11 bootloop in nm1.36.8-r2).
-- **6.12 and 6.1:** unchanged.
+- **New kernels:** 5.10.246 for the OnePlus 11R · 5.15.197 for the Nord CE4 · 6.1.141 for the Pad Pro · 6.1.157 for the Nord CE6 and Turbo 6V · 6.1.172 for the Nord CE5 · 6.6.118 for the Turbo 6 · 6.12.58 for the 15R.
+- **13R, 13T, Ace 5, Ace 5 Ultra, Ace 6:** `uname -r` matches their latest OTAs, so Play Integrity stays green.
+- <mark>**VPNHide, new and opt-in:**</mark> hides a VPN from selected apps. Off on every device. It needs [VPNHide Next](https://github.com/soranerai/vpnhide_next)'s daemon and LSPosed app; without them its `/dev/vpnhide_ctrl` node makes you more detectable, not less.
+- **Droidspaces and NTSync** on for every device, with stock device numbers kept.
+- **BORE 7.0.2** on 6.12.
+- **NoMount 1.36.14:** close events as stock, faster big dirs, and concealed apps' priority calls answer as stock. NoMount Suite v1.3.222 is attached.
+- **SUSFS v2.4.0** moved to the 2026-12-13 commit (KernelSU sync, symbol list update).
+- **CVE-2026-63808** (exfat) now on 5.10 and 6.1 too · still 25 unique fixes.
+- **Pinned sources:** `.github/pins.json` pins SukiSU Nova (`936ec8d0`), VPNHide (`6022782`) and SUSFS per KMI, so a rebuilt tag uses the same sources.
+- **SukiSU** 35157 → 35196.
